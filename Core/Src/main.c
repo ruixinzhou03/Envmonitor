@@ -27,6 +27,9 @@
 /* USER CODE BEGIN Includes */
 #include <stdio.h>
 #include "lcd.h"
+#include "key.h"
+#include "input.h"
+#include "menu.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -102,9 +105,12 @@ int main(void)
   printf("[EnvMonitor] sysclk = %lu MHz, enter main loop\r\n",
          SystemCoreClock / 1000000UL);
 
-  /* M1: LCD 点亮验收——lcd_boot_demo 内部: 亮背光→读ID→初始化→
-   * 三色带+文字+右下角读回自检。ID 读数是否 0x5510 看串口打印 */
-  lcd_boot_demo();
+  /* M1: 屏幕就绪(认屏+初始化+清屏) → 菜单起航。
+   * lcd_boot_demo()(三色带验收画面)保留在 lcd.c, 调试屏时可随时再叫它 */
+  lcd_init();
+  printf("[LCD] ID=0x%04X %s\r\n", (unsigned)lcddev.id,
+         lcd_ready() ? "ready" : "NOT recognized");
+  menu_init();
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -114,6 +120,11 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+    /* 调度器(架构文档 §3.2): 每个模块自查"到点了没", 全程无阻塞 delay */
+    key_scan();        /* Bsp: 按键扫描+消抖(内部自限 20ms) */
+    input_process();   /* App: 物理事件 → 统一键值队列 */
+    menu_process();    /* App: 键值响应(实时) + 页面刷新(100ms) */
+
     /* LED0 心跳：非阻塞时间片——这是全项目所有周期任务的通用模板
      * （架构文档 §3.2），M1 起菜单/采集/报警全都照这个样子写 */
     static uint32_t last_ms = 0;

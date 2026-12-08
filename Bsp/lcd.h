@@ -71,6 +71,8 @@ typedef struct
 } _lcd_dev;
 
 extern _lcd_dev lcddev;          /* LCD 当前参数(初始化后全局可读, id 用来判断屏在不在) */
+extern uint16_t g_point_color;   /* 画笔色(show_char 的有效点颜色, 缺省红) */
+extern uint16_t g_back_color;    /* 背景色(字模"空点"画它 —— mode=0 的擦除就靠它) */
 
 /* ---- 扫描方向定义(0x36 MADCTL 寄存器 bit5/6/7) ---- */
 #define L2R_U2D  0U   /* 从左到右,从上到下(默认) */

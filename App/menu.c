@@ -88,8 +88,8 @@ static void home_enter(void)
     lcd_show_string(16U, 130U, lcddev.width, 16U, 16U, "Humi : --   (fill M4)", BLACK);
     lcd_show_string(16U, 160U, lcddev.width, 16U, 16U, "Light: --   (fill M5)", BLACK);
     lcd_show_string(16U, 190U, lcddev.width, 16U, 16U, "Time : --   (fill M3)", BLACK);
-    lcd_show_string(16U, 240U, lcddev.width, 16U, 16U, "KEY0=OK  KEY1=DOWN", BLACK);
-    lcd_show_string(16U, 260U, lcddev.width, 16U, 16U, "KEY2=UP  WKUP=BACK", BLACK);
+    lcd_show_string(16U, 240U, lcddev.width, 16U, 16U, "short: OK / next / prev", BLACK);
+    lcd_show_string(16U, 260U, lcddev.width, 16U, 16U, "hold any key = BACK", BLACK);
     status_draw_label();
     status_tick();
 }

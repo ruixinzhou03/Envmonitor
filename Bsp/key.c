@@ -1,37 +1,51 @@
 /**
   ******************************************************************************
   * @file    key.c
-  * @brief   按键扫描: 20ms 采样 + 计数消抖 → "按下"事件
+  * @brief   按键扫描: 20ms 采样 + 消抖 + 长短按状态机(非阻塞)
   ******************************************************************************
-  * @note    消抖思路(计数式, 非阻塞 —— 必读 §7②):
-  *          连续 KEY_DEBOUNCE_N 拍采到"按下电平"才判定为按下;
-  *          判定瞬间 pending 置位(事件), 等主循环来取;
-  *          松开即清计数。全程无 delay, 主循环调用不卡顿。
-  *          本驱动纯轮询, 与消费者同在主循环上下文 → 不需要 volatile。
-  *          M2 预告: "按下沿"升级为长短按 —— 在本文件加"按住时长计时",
-  *          key.h 扩展事件类型; input.c 的映射表一行不用动。
+  * @note    状态机全景(key.h 顶部有图):
+  *          IDLE:      采到按下电平 → 消抖计数; 计满 2 拍 → PRESSED(计时清零)
+  *          PRESSED:   按住计时每拍 +1; 满 LONG_TICKS → 发长按事件, 进 LONG
+  *                     中途松手 → 发短按事件, 回 IDLE
+  *          LONG:      长按已发, 等松手(期间不发任何事件) → 回 IDLE
+  *          RELEASED:  (保留状态位, 当前由 PRESSED 分支直接发短按回 IDLE ——
+  *                     状态名留在头文件里当文档, 实现取最简路径)
+  *
+  *          消抖计数器与按住计时器分开(debounce_cnt / hold_cnt):
+  *          消抖管"是不是真的按了", 计时管"按了多久", 两件事两把尺。
+  *          全程无 delay; 纯轮询与消费者同上下文 → 不需要 volatile。
   ******************************************************************************
   */
 #include "key.h"
 
 #define KEY_DEBOUNCE_N  2U    /* 连续2拍(=40ms)同电平才认 —— 这个数就是手感 */
+#define KEY_LONG_TICKS  30U   /* 长按阈值: 30拍 × 20ms = 600ms */
 
 typedef struct
 {
+    /* 配置(常量, 建表时填) */
     GPIO_TypeDef *port;
     uint16_t      pin;
     GPIO_PinState active;     /* "按下"对应的电平(KEY0~2为低, WKUP为高) */
-    uint8_t       cnt;        /* 连续采到按下电平的次数 */
-    uint8_t       pressed;    /* 消抖后的稳定状态: 1=按着 */
-    uint8_t       pending;    /* 1=有按下事件待取走 */
+    /* 状态机运行时 */
+    uint8_t       state;      /* KEY_ST_* */
+    uint8_t       debounce;   /* 消抖计数: 连续采到按下电平的拍数 */
+    uint8_t       hold;      /* 按住时长(拍) */
+    uint8_t       pending;    /* 1=有事件待取; 事件类型在 pending_evt */
+    key_evt_t     pending_evt;/* 待取走的事件类型 */
 } key_row_t;
 
 static key_row_t s_keys[KEY_PHY_NUM] =
 {
-    { KEY0_GPIO_Port,   KEY0_Pin,   GPIO_PIN_RESET, 0U, 0U, 0U },
-    { KEY1_GPIO_Port,   KEY1_Pin,   GPIO_PIN_RESET, 0U, 0U, 0U },
-    { KEY2_GPIO_Port,   KEY2_Pin,   GPIO_PIN_RESET, 0U, 0U, 0U },
-    { KEY_UP_GPIO_Port, KEY_UP_Pin, GPIO_PIN_SET,   0U, 0U, 0U },
+    /* port              pin          active          state db hold pend evt */
+    { KEY0_GPIO_Port,   KEY0_Pin,   GPIO_PIN_RESET,
+      KEY_ST_IDLE, 0U, 0U, 0U, KEY_EVT_SHORT },
+    { KEY1_GPIO_Port,   KEY1_Pin,   GPIO_PIN_RESET,
+      KEY_ST_IDLE, 0U, 0U, 0U, KEY_EVT_SHORT },
+    { KEY2_GPIO_Port,   KEY2_Pin,   GPIO_PIN_RESET,
+      KEY_ST_IDLE, 0U, 0U, 0U, KEY_EVT_SHORT },
+    { KEY_UP_GPIO_Port, KEY_UP_Pin, GPIO_PIN_SET,
+      KEY_ST_IDLE, 0U, 0U, 0U, KEY_EVT_SHORT },
 };
 
 void key_scan(void)
@@ -49,31 +63,67 @@ void key_scan(void)
     for (i = 0U; i < (uint8_t)KEY_PHY_NUM; i++)
     {
         key_row_t *k = &s_keys[i];
+        uint8_t down = (uint8_t)(HAL_GPIO_ReadPin(k->port, k->pin) == k->active);
 
-        if (HAL_GPIO_ReadPin(k->port, k->pin) == k->active)   /* 采到按下电平 */
+        switch (k->state)
         {
-            if (k->pressed == 0U)    /* 还没判定为按住 → 消抖计数 */
-            {
-                if (k->cnt < 0xFFU)
+            case KEY_ST_IDLE:                     /* ---- 松开: 盯"按下" ---- */
+                if (down != 0U)
                 {
-                    k->cnt++;
+                    if (k->debounce < 0xFFU)
+                    {
+                        k->debounce++;
+                    }
+                    if (k->debounce >= KEY_DEBOUNCE_N)
+                    {
+                        k->state  = KEY_ST_PRESSED;   /* 消抖过关, 确认按下 */
+                        k->hold   = 0U;                /* 从这一拍开始计时 */
+                        k->debounce = 0U;
+                    }
                 }
-                if (k->cnt >= KEY_DEBOUNCE_N)
+                else
                 {
-                    k->pressed = 1U;
-                    k->pending = 1U;   /* 产生一次"按下"事件 */
+                    k->debounce = 0U;                 /* 抖动: 计数清零重来 */
                 }
-            }
-        }
-        else                          /* 松开电平 → 复位 */
-        {
-            k->cnt     = 0U;
-            k->pressed = 0U;
+                break;
+
+            case KEY_ST_PRESSED:                  /* ---- 按住: 计时裁决 ---- */
+                if (down != 0U)
+                {
+                    if (k->hold < 0xFFU)
+                    {
+                        k->hold++;
+                    }
+                    if (k->hold >= KEY_LONG_TICKS)    /* 按满 600ms 的瞬间 */
+                    {
+                        k->pending     = 1U;
+                        k->pending_evt = KEY_EVT_LONG;
+                        k->state       = KEY_ST_LONG; /* 等松手, 不再发事件 */
+                    }
+                }
+                else                                /* 阈值内松手 = 短按 */
+                {
+                    k->pending     = 1U;
+                    k->pending_evt = KEY_EVT_SHORT;
+                    k->state       = KEY_ST_IDLE;
+                }
+                break;
+
+            case KEY_ST_LONG:                     /* ---- 长按已发: 等松手 ---- */
+                if (down == 0U)
+                {
+                    k->state = KEY_ST_IDLE;           /* 回松开, 本轮结束 */
+                }
+                break;
+
+            default:                              /* 防御: 不会到这 */
+                k->state = KEY_ST_IDLE;
+                break;
         }
     }
 }
 
-key_phy_t key_get_event(void)
+uint8_t key_get_event(key_phy_t *key, key_evt_t *evt)
 {
     uint8_t i;
 
@@ -82,8 +132,10 @@ key_phy_t key_get_event(void)
         if (s_keys[i].pending != 0U)
         {
             s_keys[i].pending = 0U;
-            return (key_phy_t)i;
+            *key = (key_phy_t)i;
+            *evt = s_keys[i].pending_evt;
+            return 1U;                          /* 取到一个 */
         }
     }
-    return KEY_PHY_NUM;               /* 无事件 */
+    return 0U;                                   /* 空 */
 }

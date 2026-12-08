@@ -12,13 +12,18 @@
 #include "input.h"
 #include "key.h"
 
-/* ---- 物理键 → 键值 映射表(下标顺序 = key_phy_t, 改手感只改这张表) ---- */
-static const key_val_t s_map[KEY_PHY_NUM] =
+/* ---- 映射表升级为二维: [物理键][短按/长按] → 键值 ----
+ * M1 是一维(物理键→键值); M2 物理事件带上长短按属性 → 表多一个维度,
+ * 但"翻译集中在一张表"的思想没变, 菜单对这一切毫无感知。
+ * 想改手感(如 WKUP 短按也返回 / KEY1 长按跳10项)只改这张表。
+ * KEY_VAL_NONE = 该组合无功能(input_push 前过滤)。 */
+static const key_val_t s_map[KEY_PHY_NUM][2U] =
 {
-    KEY_VAL_OK,     /* KEY_PHY_KEY0 : 确认   */
-    KEY_VAL_DOWN,   /* KEY_PHY_KEY1 : 下一个 */
-    KEY_VAL_UP,     /* KEY_PHY_KEY2 : 上一个 */
-    KEY_VAL_BACK    /* KEY_PHY_WKUP : 返回   */
+    /*                     短按           长按       */
+    /* KEY0  */ { KEY_VAL_OK,      KEY_VAL_BACK },
+    /* KEY1  */ { KEY_VAL_DOWN,    KEY_VAL_BACK },
+    /* KEY2  */ { KEY_VAL_UP,      KEY_VAL_BACK },
+    /* WKUP  */ { KEY_VAL_BACK,    KEY_VAL_BACK }
 };
 
 #define INPUT_Q_LEN  8U                /* 环形队列容量 */
@@ -41,11 +46,17 @@ static void input_push(key_val_t v)
 void input_process(void)
 {
     key_phy_t phy;
+    key_evt_t evt;
+    key_val_t v;
 
     /* M1 唯一来源: 板载按键; 进阶时触摸/红外在这里各加一个收集循环 */
-    while ((phy = key_get_event()) != KEY_PHY_NUM)
+    while (key_get_event(&phy, &evt) != 0U)
     {
-        input_push(s_map[phy]);
+        v = s_map[phy][evt];            /* 二维查表: 键 × 事件 → 键值 */
+        if (v != KEY_VAL_NONE)          /* 无功能的组合直接丢弃 */
+        {
+            input_push(v);
+        }
     }
 }
 

@@ -1,0 +1,12 @@
+# ---- Keil 构建输出目录（纯编译产物，每次编译都重新生成）----
+# CubeMX 6.x 生成的 MDK 工程默认把输出放进 MDK-ARM/<工程名>/，
+# 里面是 .axf/.hex/.o/.crf/.map/.dep 等——不是传统的 Objects/Listings。
+# 注意：这行跟着工程名走，以后改工程名时要同步改。
+**/MDK-ARM/Envmonitor/
+
+# 传统 Keil 输出目录（若以后在 Keil 里改回传统输出，这两条兜底）
+**/MDK-ARM/Objects/
+**/MDK-ARM/Listings/
+
+# ---- Keil 界面状态文件（记录窗口布局，每次开关 IDE 都变）----
+*.uvguix*

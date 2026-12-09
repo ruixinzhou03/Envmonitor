@@ -395,7 +395,15 @@ void lcd_clear(uint16_t color)
   uint32_t index = 0;
   uint32_t totalpoint = lcddev.width;
   totalpoint *= lcddev.height;
-  lcd_set_cursor(0, 0);
+
+  /* ★ 驱动级修复(2026-12-08 真板踩坑): 必须用 set_window 重建"全屏地址范围",
+     不能只 set_cursor(0,0)。原因: 5510 的 set_cursor 只写起点不写范围终点,
+     而 lcd_fill/set_window 会把列/行范围缩成小盒子且不还原 —— 若上一次
+     操作留下了小范围, 这里连发的 totalpoint 个像素会被窗口回卷困在小盒
+     内反复涂, 全屏清理静默失效 → 切页后旧页文字残影/重叠。
+     set_window(0,0,w,h) 同时写"起点=0,0 + 终点=全屏", 一举归位。
+     (IIC_TEST 时代没触发: 它只画一次 demo, 从未出现"小fill→切页clear"序列) */
+  lcd_set_window(0, 0, lcddev.width, lcddev.height);
   lcd_write_ram_prepare();
   for (index = 0; index < totalpoint; index++)
   {

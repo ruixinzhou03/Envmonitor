@@ -20,6 +20,8 @@
 #include "menu.h"
 #include "lcd.h"
 #include "input.h"
+#include "rtc_time.h"
+#include <string.h>
 
 /* ==================== 页面类型: 菜单框架的核心抽象 ==================== */
 typedef struct
@@ -41,6 +43,45 @@ static uint8_t s_cur = PAGE_HOME;      /* 当前页下标 —— 切页就是改
 static void menu_goto(uint8_t idx);   /* 前向声明: 页面函数要用它 */
 
 /* ==================== 公共绘图小工具 ==================== */
+
+/* 时间字符串缓存: on_tick 比较"上次画的"和"这次要画的", 不变就不刷 ——
+ * "只刷变化区域"纪律的落地: 秒变才动 8 个字符的宽度, 其余像素不碰 */
+static char s_time_old[16] = "";
+
+/* 主页 Time 行: "HH:MM:SS" + 未设时提示 */
+static void home_time_tick(void)
+{
+    const rtc_dt_t *t = rtc_get();
+    char buf[16];
+
+    if (rtc_time_valid() != 0U)
+    {
+        buf[0] = '0' + (char)(t->hour / 10U);
+        buf[1] = '0' + (char)(t->hour % 10U);
+        buf[2] = ':';
+        buf[3] = '0' + (char)(t->minute / 10U);
+        buf[4] = '0' + (char)(t->minute % 10U);
+        buf[5] = ':';
+        buf[6] = '0' + (char)(t->second / 10U);
+        buf[7] = '0' + (char)(t->second % 10U);
+        buf[8] = '\0';
+    }
+    else
+    {
+        strcpy(buf, "not set");     /* 没魔数: 时间不可信, 提示用户去设置页 */
+    }
+
+    if (strcmp(buf, s_time_old) != 0)     /* 内容变了才动屏幕 */
+    {
+        strcpy(s_time_old, buf);
+        /* 变化区域必须是"固定框"而非字符串宽度: 新串比旧串短时,
+           字模自带的背景擦除只盖得住自己 —— 旧字符尾巴留在屏上(残影/重叠)。
+           正确姿势: 先把整框擦白, 再画字。框宽 = 13字符×8px = 104px。 */
+        lcd_fill(96U, 190U, 216U, 205U, WHITE);
+        g_back_color = WHITE;
+        lcd_show_string(96U, 190U, 120U, 16U, 16U, buf, BLACK);
+    }
+}
 
 #define MENU_UP_LABEL_X  4U     /* 状态行 "UP:" 标签位置 */
 #define MENU_UP_NUM_X    40U    /* 秒表数字位置(标签3字=24px, 留12px间隔) */
@@ -80,14 +121,70 @@ static void status_tick(void)
 }
 
 /* ==================== ① 主页(环境数据总览, 占位) ==================== */
+/* 日期行缓存(与时间行同款变化检测) */
+static char s_date_old[16] = "";
+
+/* 主页 Date 行: "YYYY-MM-DD WED"(weekday 0=周日) + 未设时占位 */
+static void home_date_tick(void)
+{
+    static const char *const wd[7] =
+        { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" };
+    const rtc_dt_t *t = rtc_get();
+    char buf[16];
+
+    if (rtc_time_valid() != 0U)
+    {
+        buf[0]  = (char)('0' + ((t->year / 1000U) % 10U));
+        buf[1]  = (char)('0' + ((t->year / 100U) % 10U));
+        buf[2]  = (char)('0' + ((t->year / 10U) % 10U));
+        buf[3]  = (char)('0' + (t->year % 10U));
+        buf[4]  = '-';
+        buf[5]  = (char)('0' + (t->month / 10U));
+        buf[6]  = (char)('0' + (t->month % 10U));
+        buf[7]  = '-';
+        buf[8]  = (char)('0' + (t->day / 10U));
+        buf[9]  = (char)('0' + (t->day % 10U));
+        buf[10] = ' ';
+        buf[11] = wd[t->weekday % 7U][0];
+        buf[12] = wd[t->weekday % 7U][1];
+        buf[13] = wd[t->weekday % 7U][2];
+        buf[14] = '\0';
+    }
+    else
+    {
+        strcpy(buf, "---- -- --");     /* 未设时占位, 与时间行 not set 呼应 */
+    }
+
+    if (strcmp(buf, s_date_old) != 0)
+    {
+        strcpy(s_date_old, buf);
+        lcd_fill(96U, 210U, 216U, 225U, WHITE);      /* 固定框擦白(残影教训) */
+        g_back_color = WHITE;
+        lcd_show_string(96U, 210U, 120U, 16U, 16U, buf, BLACK);
+    }
+}
+
+/* 主页的 on_tick: 时间/日期/秒表, 各"变化的区域"自己刷自己 */
+static void home_tick(void)
+{
+    home_time_tick();
+    home_date_tick();
+    status_tick();
+}
+
 static void home_enter(void)
 {
+    s_time_old[0] = '\0';   /* 重置变化检测缓存: 强制下一拍重画时间/日期行 */
+    s_date_old[0] = '\0';
     draw_frame(PAGE_HOME);
     lcd_show_string(16U, 60U,  lcddev.width, 16U, 16U, "EnvMonitor  M1 skeleton", BLACK);
     lcd_show_string(16U, 100U, lcddev.width, 16U, 16U, "Temp : --   (fill M4)", BLACK);
     lcd_show_string(16U, 130U, lcddev.width, 16U, 16U, "Humi : --   (fill M4)", BLACK);
     lcd_show_string(16U, 160U, lcddev.width, 16U, 16U, "Light: --   (fill M5)", BLACK);
-    lcd_show_string(16U, 190U, lcddev.width, 16U, 16U, "Time : --   (fill M3)", BLACK);
+    lcd_show_string(16U, 190U, 80U, 16U, 16U, "Time :", BLACK);
+    lcd_show_string(96U, 190U, 120U, 16U, 16U, "waiting RTC...", BLACK);
+    lcd_show_string(16U, 210U, 80U, 16U, 16U, "Date :", BLACK);
+    lcd_show_string(96U, 210U, 120U, 16U, 16U, "---- -- --", BLACK);
     lcd_show_string(16U, 240U, lcddev.width, 16U, 16U, "short: OK / next / prev", BLACK);
     lcd_show_string(16U, 260U, lcddev.width, 16U, 16U, "hold any key = BACK", BLACK);
     status_draw_label();
@@ -131,32 +228,213 @@ static void data_key(key_val_t key)
     }
 }
 
-/* ==================== ③ 设置页(报警阈值, 占位) ==================== */
+/* ==================== ③ 设置页(M3: 时间设置; M6 将加阈值项) ==================== */
+
+/* 设置页状态: 5 字段 = 年/月/日/时/分, 编辑中的暂存值(应用前不写硬件) */
+#define SET_FIELD_NUM  5U
+static uint8_t  s_set_field = 0U;               /* 0=年 1=月 2=日 3=时 4=分 */
+static uint16_t s_val[SET_FIELD_NUM];           /* 暂存值(进编辑时载入当前时间) */
+static uint8_t  s_editing = 0U;                 /* 1=正在编辑, 0=浏览态 */
+
+/* 字段范围表: UP/DOWN 在 [min,max] 内环形加减, 到头回卷 */
+static const uint16_t s_fmin[SET_FIELD_NUM] = { 2000U, 1U,  1U,  0U,  0U };
+static const uint16_t s_fmax[SET_FIELD_NUM] = { 2099U, 12U, 31U, 23U, 59U };
+
+/* 某年某月的真实天数(应用时把"2月30日"这类组合收敛到当月最后一天) */
+static uint8_t set_max_day(uint16_t y, uint8_t m)
+{
+    static const uint8_t md[12] =
+        { 31U, 28U, 31U, 30U, 31U, 30U, 31U, 31U, 30U, 31U, 30U, 31U };
+    uint8_t d = md[m - 1U];
+    if ((m == 2U) && ((y % 4U) == 0U))
+    {
+        d = 29U;                          /* 2000~2099 区间: 4年一闰即可 */
+    }
+    return d;
+}
+
+/* 反视频盒子: 先填底色块, 再让字模"空点"画同色背景(黑底白字高亮);
+ * 只把字画白不填黑底 = 白底白字隐形(2026-12-08 踩坑)。
+ * 通用版: 位置/宽度可变(年4位宽盒, 其余2位窄盒) */
+static void set_draw_box(uint16_t x, uint16_t y, uint16_t w,
+                         const char *txt, uint8_t active)
+{
+    if (active != 0U)
+    {
+        lcd_fill(x, y, (uint16_t)(x + w), (uint16_t)(y + 20U), BLACK);
+        g_back_color = BLACK;             /* 字模空点画黑 → 黑底浑然一体 */
+        lcd_show_string((uint16_t)(x + 10U), (uint16_t)(y + 2U),
+                        (uint16_t)(w - 10U), 16U, 16U, (char *)txt, WHITE);
+    }
+    else
+    {
+        lcd_fill(x, y, (uint16_t)(x + w), (uint16_t)(y + 20U), WHITE);
+        g_back_color = WHITE;
+        lcd_show_string((uint16_t)(x + 10U), (uint16_t)(y + 2U),
+                        (uint16_t)(w - 10U), 16U, 16U, (char *)txt, BLACK);
+    }
+}
+
+static void set_draw_fields(void)
+{
+    const rtc_dt_t *t = rtc_get();
+    uint16_t v[SET_FIELD_NUM];
+    char buf[8];
+    uint8_t f;
+
+    /* 浏览态显示真实时间; 编辑态显示暂存值 */
+    if (s_editing != 0U)
+    {
+        for (f = 0U; f < SET_FIELD_NUM; f++)
+        {
+            v[f] = s_val[f];
+        }
+    }
+    else
+    {
+        v[0] = t->year;
+        v[1] = t->month;
+        v[2] = t->day;
+        v[3] = t->hour;
+        v[4] = t->minute;
+    }
+
+    /* 行标签 */
+    lcd_show_string(16U, 100U, 64U, 16U, 16U, "DATE", BLACK);
+    lcd_show_string(16U, 140U, 64U, 16U, 16U, "TIME", BLACK);
+
+    /* DATE 行(y=100): [2026] - [12] - [09]  分隔符画在盒子间隙里 */
+    buf[0] = (char)('0' + ((v[0] / 1000U) % 10U));
+    buf[1] = (char)('0' + ((v[0] / 100U) % 10U));
+    buf[2] = (char)('0' + ((v[0] / 10U) % 10U));
+    buf[3] = (char)('0' + (v[0] % 10U));
+    buf[4] = '\0';
+    set_draw_box(96U, 98U, 52U, buf,
+                 (uint8_t)((s_editing != 0U) && (s_set_field == 0U)));
+
+    buf[0] = (char)('0' + (char)(v[1] / 10U));
+    buf[1] = (char)('0' + (char)(v[1] % 10U));
+    buf[2] = '\0';
+    set_draw_box(164U, 98U, 36U, buf,
+                 (uint8_t)((s_editing != 0U) && (s_set_field == 1U)));
+
+    buf[0] = (char)('0' + (char)(v[2] / 10U));
+    buf[1] = (char)('0' + (char)(v[2] % 10U));
+    buf[2] = '\0';
+    set_draw_box(216U, 98U, 36U, buf,
+                 (uint8_t)((s_editing != 0U) && (s_set_field == 2U)));
+
+    /* TIME 行(y=140): [HH] : [MM] */
+    buf[0] = (char)('0' + (char)(v[3] / 10U));
+    buf[1] = (char)('0' + (char)(v[3] % 10U));
+    buf[2] = '\0';
+    set_draw_box(96U, 138U, 36U, buf,
+                 (uint8_t)((s_editing != 0U) && (s_set_field == 3U)));
+
+    buf[0] = (char)('0' + (char)(v[4] / 10U));
+    buf[1] = (char)('0' + (char)(v[4] % 10U));
+    buf[2] = '\0';
+    set_draw_box(164U, 138U, 36U, buf,
+                 (uint8_t)((s_editing != 0U) && (s_set_field == 4U)));
+
+    g_back_color = WHITE;                 /* 恢复主体区默认背景 */
+}
+
 static void set_enter(void)
 {
     draw_frame(PAGE_SET);
-    lcd_show_string(16U, 60U,  lcddev.width, 16U, 16U, "Settings (placeholder)", BLACK);
-    lcd_show_string(16U, 100U, lcddev.width, 16U, 16U, "Temp high : 28.0 C  (M6)", BLACK);
-    lcd_show_string(16U, 130U, lcddev.width, 16U, 16U, "Humi high : 80 %    (M6)", BLACK);
-    lcd_show_string(16U, 160U, lcddev.width, 16U, 16U, "Light low : 1000    (M6)", BLACK);
-    lcd_show_string(16U, 190U, lcddev.width, 16U, 16U, "OK = edit values (M6)", BLACK);
+    lcd_show_string(16U, 60U, lcddev.width, 16U, 16U, "Date & Time setting", BLACK);
+
+    /* 分隔符(静态画一次, 位置在盒子间隙, 盒子重画不会碰到它们) */
+    lcd_show_string(152U, 100U, 8U, 16U, 16U, "-", BLACK);
+    lcd_show_string(204U, 100U, 8U, 16U, 16U, "-", BLACK);
+    lcd_show_string(136U, 140U, 8U, 16U, 16U, ":", BLACK);
+
+    s_editing = 0U;                    /* 进页先浏览态, 显示当前时间 */
+    set_draw_fields();
+
+    lcd_show_string(16U, 200U, lcddev.width, 16U, 16U, "OK: edit Y-M-D-h-m -> apply", BLACK);
+    lcd_show_string(16U, 220U, lcddev.width, 16U, 16U, "UP:+1 DOWN:-1  hold any: exit", BLACK);
     status_draw_label();
     status_tick();
 }
 
 static void set_key(key_val_t key)
 {
-    if (key == KEY_VAL_DOWN)        /* 环形: 尾页往下绕回首页 */
+    if (key == KEY_VAL_BACK)          /* 长按返回(浏览/编辑态通吃) */
     {
+        s_editing = 0U;
         menu_goto(PAGE_HOME);
+        return;
     }
-    else if (key == KEY_VAL_UP)
+
+    if (s_editing == 0U)              /* ---- 浏览态: OK=进入编辑 ---- */
     {
-        menu_goto(PAGE_DATA);
+        if (key == KEY_VAL_OK)
+        {
+            const rtc_dt_t *t = rtc_get();
+            s_editing   = 1U;
+            s_set_field = 0U;                 /* 从"年"开始 */
+            s_val[0] = t->year;               /* 暂存初值 = 当前时间 */
+            s_val[1] = t->month;
+            s_val[2] = t->day;
+            s_val[3] = t->hour;
+            s_val[4] = t->minute;
+            set_draw_fields();
+        }
+        else if (key == KEY_VAL_DOWN)
+        {
+            menu_goto(PAGE_HOME);
+        }
+        else if (key == KEY_VAL_UP)
+        {
+            menu_goto(PAGE_DATA);
+        }
     }
-    else if (key == KEY_VAL_BACK)
+    else                              /* ---- 编辑态: UP/DOWN 加减, OK 切字段/应用 ---- */
     {
-        menu_goto(PAGE_HOME);
+        if ((key == KEY_VAL_UP) || (key == KEY_VAL_DOWN))
+        {
+            uint16_t v  = s_val[s_set_field];
+            uint16_t lo = s_fmin[s_set_field];
+            uint16_t hi = s_fmax[s_set_field];
+
+            if (key == KEY_VAL_UP)
+            {
+                v = (v == hi) ? lo : (uint16_t)(v + 1U);   /* 环形 +1 */
+            }
+            else
+            {
+                v = (v == lo) ? hi : (uint16_t)(v - 1U);   /* 环形 -1 */
+            }
+            s_val[s_set_field] = v;
+        }
+        else if (key == KEY_VAL_OK)
+        {
+            if (s_set_field < (uint8_t)(SET_FIELD_NUM - 1U))
+            {
+                s_set_field++;               /* 下一个字段: 年→月→日→时→分 */
+            }
+            else
+            {
+                /* 分调完 = 应用: 暂存值写进 RTC(秒清零; 非法日收敛到月末) */
+                rtc_dt_t dt;
+                const rtc_dt_t *t = rtc_get();
+                uint8_t mday = set_max_day(s_val[0], (uint8_t)s_val[1]);
+
+                dt = *t;
+                dt.year   = s_val[0];
+                dt.month  = (uint8_t)s_val[1];
+                dt.day    = (s_val[2] > mday) ? mday : (uint8_t)s_val[2];
+                dt.hour   = (uint8_t)s_val[3];
+                dt.minute = (uint8_t)s_val[4];
+                dt.second = 0U;
+                rtc_set(&dt);
+                rtc_service();       /* rtc_set 挂起了强制刷新, 立即取回新值上屏 */
+                s_editing = 0U;      /* 回浏览态 */
+            }
+        }
+        set_draw_fields();            /* 编辑态每次按键都重画字段区 */
     }
 }
 
@@ -164,7 +442,7 @@ static void set_key(key_val_t key)
 static const page_t s_pages[PAGE_NUM] =
 {
     /* name       on_enter     on_tick      on_key     on_exit */
-    { "HOME",     home_enter,  status_tick, home_key,  NULL },
+    { "HOME",     home_enter,  home_tick,   home_key,  NULL },
     { "DATA",     data_enter,  status_tick, data_key,  NULL },
     { "SET",      set_enter,   status_tick, set_key,   NULL },
 };

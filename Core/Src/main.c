@@ -19,6 +19,7 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include "rtc.h"
 #include "usart.h"
 #include "gpio.h"
 #include "fsmc.h"
@@ -30,6 +31,7 @@
 #include "key.h"
 #include "input.h"
 #include "menu.h"
+#include "rtc_time.h"   /* Bsp 的时间模块(与 CubeMX 的 rtc.h 同名异构, 故带后缀) */
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -100,6 +102,7 @@ int main(void)
   MX_GPIO_Init();
   MX_USART1_UART_Init();
   MX_FSMC_Init();
+  MX_RTC_Init();
   /* USER CODE BEGIN 2 */
   printf("\r\n\r\n[EnvMonitor] build %s %s\r\n", __DATE__, __TIME__);
   printf("[EnvMonitor] sysclk = %lu MHz, enter main loop\r\n",
@@ -121,8 +124,9 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
     /* 调度器(架构文档 §3.2): 每个模块自查"到点了没", 全程无阻塞 delay */
-    key_scan();        /* Bsp: 按键扫描+消抖(内部自限 20ms) */
+    key_scan();        /* Bsp: 按键扫描+消抖+长短按(内部自限 20ms) */
     input_process();   /* App: 物理事件 → 统一键值队列 */
+    rtc_service();     /* Bsp: RTC 秒计数刷新到缓存(内部自限 500ms) */
     menu_process();    /* App: 键值响应(实时) + 页面刷新(100ms) */
 
     /* LED0 心跳：非阻塞时间片——这是全项目所有周期任务的通用模板
@@ -145,13 +149,15 @@ void SystemClock_Config(void)
 {
   RCC_OscInitTypeDef RCC_OscInitStruct = {0};
   RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
+  RCC_PeriphCLKInitTypeDef PeriphClkInit = {0};
 
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE|RCC_OSCILLATORTYPE_LSE;
   RCC_OscInitStruct.HSEState = RCC_HSE_ON;
   RCC_OscInitStruct.HSEPredivValue = RCC_HSE_PREDIV_DIV1;
+  RCC_OscInitStruct.LSEState = RCC_LSE_ON;
   RCC_OscInitStruct.HSIState = RCC_HSI_ON;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
@@ -171,6 +177,12 @@ void SystemClock_Config(void)
   RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV1;
 
   if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  PeriphClkInit.PeriphClockSelection = RCC_PERIPHCLK_RTC;
+  PeriphClkInit.RTCClockSelection = RCC_RTCCLKSOURCE_LSE;
+  if (HAL_RCCEx_PeriphCLKConfig(&PeriphClkInit) != HAL_OK)
   {
     Error_Handler();
   }

@@ -21,6 +21,8 @@
 #include "lcd.h"
 #include "input.h"
 #include "rtc_time.h"
+#include "sensor.h"
+#include "dht11.h"
 #include <string.h>
 
 /* ==================== 页面类型: 菜单框架的核心抽象 ==================== */
@@ -164,9 +166,68 @@ static void home_date_tick(void)
     }
 }
 
-/* 主页的 on_tick: 时间/日期/秒表, 各"变化的区域"自己刷自己 */
+/* ---------- 主页温湿度行(读数据中枢, 变化检测 + 固定框擦除) ---------- */
+static char s_th_old[2][12] = { "", "" };
+
+/* 数值格式化(整数化×10 → "25.3"): v/10 整数部分 + '.' + v%10 一位小数 */
+static void th_fmt(char *buf, int16_t v, const char *unit, uint8_t sim)
+{
+    uint16_t a = (uint16_t)((v < 0) ? -v : v);   /* DHT11 无负温, 防御性支持 */
+    uint8_t  i = 0U;
+
+    if (v < 0) { buf[i++] = '-'; }
+    buf[i++] = (char)('0' + (a / 100U) % 10U);  /* 十位(温度<100, 十位可能为0) */
+    buf[i++] = (char)('0' + (a / 10U) % 10U);
+    buf[i++] = '.';
+    buf[i++] = (char)('0' + a % 10U);
+    buf[i++] = ' ';
+    buf[i++] = unit[0];
+    buf[i++] = unit[1];
+    if (sim != 0U)
+    {
+        buf[i++] = ' ';
+        buf[i++] = 'S';
+        buf[i++] = 'I';
+        buf[i++] = 'M';       /* 模拟数据必须挂标签(诚实纪律) */
+    }
+    buf[i] = '\0';
+}
+
+static void home_th_tick(void)
+{
+    const env_data_t *e = sensor_get();
+    char buf[12];
+    uint8_t row;
+
+    for (row = 0U; row < 2U; row++)
+    {
+        if ((e->valid & ENV_VALID_TH) != 0U)
+        {
+            th_fmt(buf, (row == 0U) ? e->temp_x10 : (int16_t)e->humi_x10,
+                   (row == 0U) ? "C " : "% ", dht11_is_sim());
+        }
+        else
+        {
+            strcpy(buf, "--");           /* 无数据: 明确显示 --, 不是 0 */
+        }
+
+        if (strcmp(buf, s_th_old[row]) != 0)
+        {
+            strcpy(s_th_old[row], buf);
+            /* 固定框擦除(y=100 温度 / y=130 湿度, x96~216 与时间行同列) */
+            lcd_fill(96U, (uint16_t)(100U + row * 30U),
+                     216U, (uint16_t)(116U + row * 30U), WHITE);
+            g_back_color = WHITE;
+            lcd_show_string(96U, (uint16_t)(100U + row * 30U),
+                            120U, 16U, 16U, buf, BLACK);
+        }
+    }
+}
+
+/* 主页的 on_tick: 各"变化的区域"自己刷自己 */
 static void home_tick(void)
 {
+    home_th_tick();
     home_time_tick();
     home_date_tick();
     status_tick();
@@ -174,13 +235,16 @@ static void home_tick(void)
 
 static void home_enter(void)
 {
-    s_time_old[0] = '\0';   /* 重置变化检测缓存: 强制下一拍重画时间/日期行 */
+    s_time_old[0] = '\0';   /* 重置变化检测缓存: 强制下一拍重画所有动态行 */
     s_date_old[0] = '\0';
+    s_th_old[0][0] = '\0';
+    s_th_old[1][0] = '\0';
     draw_frame(PAGE_HOME);
     lcd_show_string(16U, 60U,  lcddev.width, 16U, 16U, "EnvMonitor  M1 skeleton", BLACK);
-    lcd_show_string(16U, 100U, lcddev.width, 16U, 16U, "Temp : --   (fill M4)", BLACK);
-    lcd_show_string(16U, 130U, lcddev.width, 16U, 16U, "Humi : --   (fill M4)", BLACK);
-    lcd_show_string(16U, 160U, lcddev.width, 16U, 16U, "Light: --   (fill M5)", BLACK);
+    lcd_show_string(16U, 100U, 80U, 16U, 16U, "Temp :", BLACK);
+    lcd_show_string(16U, 130U, 80U, 16U, 16U, "Humi :", BLACK);
+    lcd_show_string(16U, 160U, 80U, 16U, 16U, "Light:", BLACK);
+    lcd_show_string(96U, 160U, 120U, 16U, 16U, "--      (fill M5)", BLACK);
     lcd_show_string(16U, 190U, 80U, 16U, 16U, "Time :", BLACK);
     lcd_show_string(96U, 190U, 120U, 16U, 16U, "waiting RTC...", BLACK);
     lcd_show_string(16U, 210U, 80U, 16U, 16U, "Date :", BLACK);

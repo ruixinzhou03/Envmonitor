@@ -32,6 +32,7 @@
 #include "input.h"
 #include "menu.h"
 #include "rtc_time.h"   /* Bsp 的时间模块(与 CubeMX 的 rtc.h 同名异构, 故带后缀) */
+#include "sensor.h"     /* App: 数据中枢唯一写者(DHT11 模拟模式) */
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -113,6 +114,7 @@ int main(void)
   lcd_init();
   printf("[LCD] ID=0x%04X %s\r\n", (unsigned)lcddev.id,
          lcd_ready() ? "ready" : "NOT recognized");
+  sensor_init();          /* M4: 采集侧就绪(DHT11 模拟模式/真模式在此分流) */
   menu_init();
   /* USER CODE END 2 */
 
@@ -127,6 +129,7 @@ int main(void)
     key_scan();        /* Bsp: 按键扫描+消抖+长短按(内部自限 20ms) */
     input_process();   /* App: 物理事件 → 统一键值队列 */
     rtc_service();     /* Bsp: RTC 秒计数刷新到缓存(内部自限 500ms) */
+    sensor_service();   /* App: 按节拍采集 → 写 env_data(DHT11 2s) */
     menu_process();    /* App: 键值响应(实时) + 页面刷新(100ms) */
 
     /* LED0 心跳：非阻塞时间片——这是全项目所有周期任务的通用模板

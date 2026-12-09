@@ -1930,6 +1930,16 @@
               <FileType>1</FileType>
               <FilePath>..\Bsp\rtc_time.c</FilePath>
             </File>
+            <File>
+              <FileName>dht11.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Bsp\dht11.c</FilePath>
+            </File>
+            <File>
+              <FileName>delay_us.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Bsp\delay_us.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -1944,6 +1954,11 @@
               <FileName>menu.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\App\menu.c</FilePath>
+            </File>
+            <File>
+              <FileName>sensor.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\App\sensor.c</FilePath>
             </File>
           </Files>
         </Group>

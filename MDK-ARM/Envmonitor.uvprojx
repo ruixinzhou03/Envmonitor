@@ -2113,6 +2113,11 @@
               <FileType>1</FileType>
               <FilePath>..\Bsp\lsens.c</FilePath>
             </File>
+            <File>
+              <FileName>flash_cfg.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Bsp\flash_cfg.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>

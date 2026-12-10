@@ -34,6 +34,7 @@
 #include "menu.h"
 #include "rtc_time.h"   /* Bsp 的时间模块(与 CubeMX 的 rtc.h 同名异构, 故带后缀) */
 #include "sensor.h"     /* App: 数据中枢唯一写者(DHT11 模拟模式) */
+#include "flash_cfg.h"  /* Bsp: 阈值配置持久化(内部 FLASH 最后一页) */
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -116,6 +117,7 @@ int main(void)
   lcd_init();
   printf("[LCD] ID=0x%04X %s\r\n", (unsigned)lcddev.id,
          lcd_ready() ? "ready" : "NOT recognized");
+  flash_cfg_init();       /* M6: 读配置页(magic/CRC 不过则写默认值) */
   sensor_init();          /* M4: 采集侧就绪(DHT11 模拟模式/真模式在此分流) */
   menu_init();
   /* USER CODE END 2 */

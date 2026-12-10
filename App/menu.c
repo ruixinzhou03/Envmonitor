@@ -24,6 +24,7 @@
 #include "sensor.h"
 #include "dht11.h"
 #include "lsens.h"
+#include "flash_cfg.h"  /* M6: 阈值配置(设置页编辑+退出兜底落盘) */
 #include <string.h>
 #include <stdio.h>      /* snprintf(DATA 页数字区用) */
 
@@ -403,15 +404,18 @@ static void data_key(key_val_t key)
 
 /* ==================== ③ 设置页(M3: 时间设置; M6 将加阈值项) ==================== */
 
-/* 设置页状态: 5 字段 = 年/月/日/时/分, 编辑中的暂存值(应用前不写硬件) */
-#define SET_FIELD_NUM  5U
-static uint8_t  s_set_field = 0U;               /* 0=年 1=月 2=日 3=时 4=分 */
-static uint16_t s_val[SET_FIELD_NUM];           /* 暂存值(进编辑时载入当前时间) */
+/* 设置页状态: 9 字段 = 时间5(年/月/日/时/分) + 阈值4(温高/温低/湿高/光低) */
+#define SET_FIELD_NUM  9U
+static uint8_t  s_set_field = 0U;               /* 0=年..4=分 5=温高..8=光低 */
+static uint16_t s_val[SET_FIELD_NUM];           /* 暂存值(进编辑时载入) */
+static uint16_t s_orig[SET_FIELD_NUM];          /* 进编辑时的快照(应用时判改了哪组) */
 static uint8_t  s_editing = 0U;                 /* 1=正在编辑, 0=浏览态 */
 
 /* 字段范围表: UP/DOWN 在 [min,max] 内环形加减, 到头回卷 */
-static const uint16_t s_fmin[SET_FIELD_NUM] = { 2000U, 1U,  1U,  0U,  0U };
-static const uint16_t s_fmax[SET_FIELD_NUM] = { 2099U, 12U, 31U, 23U, 59U };
+static const uint16_t s_fmin[SET_FIELD_NUM] =
+    { 2000U, 1U, 1U, 0U, 0U, 100U, 0U, 200U, 0U };
+static const uint16_t s_fmax[SET_FIELD_NUM] =
+    { 2099U, 12U, 31U, 23U, 59U, 500U, 400U, 1000U, 4095U };
 
 /* 某年某月的真实天数(应用时把"2月30日"这类组合收敛到当月最后一天) */
 static uint8_t set_max_day(uint16_t y, uint8_t m)
@@ -448,14 +452,26 @@ static void set_draw_box(uint16_t x, uint16_t y, uint16_t w,
     }
 }
 
+/* 阈值盒子的字符串: ×10 整数 → "28.0" / "80.0"; 光低是 4 位原始值 "0800" */
+static void set_fmt_x10(char *buf, uint16_t v10)
+{
+    buf[0] = (char)('0' + (char)((v10 / 1000U) % 10U));   /* 百位(>99.9 时) */
+    buf[1] = (char)('0' + (char)((v10 / 100U) % 10U));    /* 十位           */
+    buf[2] = '.';
+    buf[3] = (char)('0' + (char)((v10 / 10U) % 10U));     /* 个位           */
+    buf[4] = (char)('0' + (char)(v10 % 10U));             /* 一位小数       */
+    buf[5] = '\0';
+}
+
 static void set_draw_fields(void)
 {
     const rtc_dt_t *t = rtc_get();
+    const cfg_t    *c = cfg_get();
     uint16_t v[SET_FIELD_NUM];
     char buf[8];
     uint8_t f;
 
-    /* 浏览态显示真实时间; 编辑态显示暂存值 */
+    /* 浏览态显示真实时间+当前配置; 编辑态显示暂存值 */
     if (s_editing != 0U)
     {
         for (f = 0U; f < SET_FIELD_NUM; f++)
@@ -470,13 +486,19 @@ static void set_draw_fields(void)
         v[2] = t->day;
         v[3] = t->hour;
         v[4] = t->minute;
+        v[5] = (uint16_t)c->temp_high_x10;
+        v[6] = (uint16_t)c->temp_low_x10;
+        v[7] = c->humi_high_x10;
+        v[8] = c->light_low_raw;
     }
 
     /* 行标签 */
     lcd_show_string(16U, 100U, 64U, 16U, 16U, "DATE", BLACK);
     lcd_show_string(16U, 140U, 64U, 16U, 16U, "TIME", BLACK);
+    lcd_show_string(16U, 180U, 64U, 16U, 16U, "THI", BLACK);
+    lcd_show_string(16U, 220U, 64U, 16U, 16U, "ALM", BLACK);
 
-    /* DATE 行(y=100): [2026] - [12] - [09]  分隔符画在盒子间隙里 */
+    /* DATE 行(y=100): [2026] - [12] - [10] */
     buf[0] = (char)('0' + ((v[0] / 1000U) % 10U));
     buf[1] = (char)('0' + ((v[0] / 100U) % 10U));
     buf[2] = (char)('0' + ((v[0] / 10U) % 10U));
@@ -510,26 +532,54 @@ static void set_draw_fields(void)
     set_draw_box(164U, 138U, 36U, buf,
                  (uint8_t)((s_editing != 0U) && (s_set_field == 4U)));
 
+    /* THI 行(y=180): [28.0] [10.0]  温度高/低(×10 值直接画 "xx.x") */
+    set_fmt_x10(buf, v[5]);
+    set_draw_box(96U, 178U, 52U, buf,
+                 (uint8_t)((s_editing != 0U) && (s_set_field == 5U)));
+    set_fmt_x10(buf, v[6]);
+    set_draw_box(164U, 178U, 52U, buf,
+                 (uint8_t)((s_editing != 0U) && (s_set_field == 6U)));
+
+    /* ALM 行(y=220): [80.0] [0800]  湿度高 / 光低(ADC 原始值) */
+    set_fmt_x10(buf, v[7]);
+    set_draw_box(96U, 218U, 52U, buf,
+                 (uint8_t)((s_editing != 0U) && (s_set_field == 7U)));
+
+    buf[0] = (char)('0' + (char)((v[8] / 1000U) % 10U));
+    buf[1] = (char)('0' + (char)((v[8] / 100U) % 10U));
+    buf[2] = (char)('0' + (char)((v[8] / 10U) % 10U));
+    buf[3] = (char)('0' + (char)(v[8] % 10U));
+    buf[4] = '\0';
+    set_draw_box(164U, 218U, 52U, buf,
+                 (uint8_t)((s_editing != 0U) && (s_set_field == 8U)));
+
     g_back_color = WHITE;                 /* 恢复主体区默认背景 */
 }
 
 static void set_enter(void)
 {
     draw_frame(PAGE_SET);
-    lcd_show_string(16U, 60U, lcddev.width, 16U, 16U, "Date & Time setting", BLACK);
+    lcd_show_string(16U, 60U, lcddev.width, 16U, 16U, "Time & Alarm thresholds", BLACK);
 
     /* 分隔符(静态画一次, 位置在盒子间隙, 盒子重画不会碰到它们) */
     lcd_show_string(152U, 100U, 8U, 16U, 16U, "-", BLACK);
     lcd_show_string(204U, 100U, 8U, 16U, 16U, "-", BLACK);
     lcd_show_string(136U, 140U, 8U, 16U, 16U, ":", BLACK);
 
-    s_editing = 0U;                    /* 进页先浏览态, 显示当前时间 */
+    s_editing = 0U;                    /* 进页先浏览态, 显示当前时间+配置 */
     set_draw_fields();
 
-    lcd_show_string(16U, 200U, lcddev.width, 16U, 16U, "OK: edit Y-M-D-h-m -> apply", BLACK);
-    lcd_show_string(16U, 220U, lcddev.width, 16U, 16U, "UP:+1 DOWN:-1  hold any: exit", BLACK);
+    lcd_show_string(16U, 260U, lcddev.width, 16U, 16U, "OK: edit 9 fields -> apply", BLACK);
+    lcd_show_string(16U, 280U, lcddev.width, 16U, 16U, "UP:+1 DOWN:-1  hold any: exit", BLACK);
     status_draw_label();
     status_tick();
+}
+
+/* SET 页退出钩子(页表 on_exit —— M1 留的口子第一次派上用场):
+ * 离开设置页时兜底落盘一次(apply 时已写过则 dirty=0, 此处无事发生) */
+static void set_exit_hook(void)
+{
+    flash_cfg_flush();
 }
 
 static void set_key(key_val_t key)
@@ -546,13 +596,24 @@ static void set_key(key_val_t key)
         if (key == KEY_VAL_OK)
         {
             const rtc_dt_t *t = rtc_get();
+            const cfg_t    *c = cfg_get();
+            uint8_t f;
+
             s_editing   = 1U;
             s_set_field = 0U;                 /* 从"年"开始 */
-            s_val[0] = t->year;               /* 暂存初值 = 当前时间 */
+            s_val[0] = t->year;               /* 暂存初值 = 当前时间+当前配置 */
             s_val[1] = t->month;
             s_val[2] = t->day;
             s_val[3] = t->hour;
             s_val[4] = t->minute;
+            s_val[5] = (uint16_t)c->temp_high_x10;
+            s_val[6] = (uint16_t)c->temp_low_x10;
+            s_val[7] = c->humi_high_x10;
+            s_val[8] = c->light_low_raw;
+            for (f = 0U; f < SET_FIELD_NUM; f++)
+            {
+                s_orig[f] = s_val[f];         /* 快照: 应用时判"哪组真的改了" */
+            }
             set_draw_fields();
         }
         else if (key == KEY_VAL_DOWN)
@@ -586,24 +647,43 @@ static void set_key(key_val_t key)
         {
             if (s_set_field < (uint8_t)(SET_FIELD_NUM - 1U))
             {
-                s_set_field++;               /* 下一个字段: 年→月→日→时→分 */
+                s_set_field++;       /* 下一个: 年→月→日→时→分→温高→温低→湿高→光低 */
             }
             else
             {
-                /* 分调完 = 应用: 暂存值写进 RTC(秒清零; 非法日收敛到月末) */
-                rtc_dt_t dt;
-                const rtc_dt_t *t = rtc_get();
-                uint8_t mday = set_max_day(s_val[0], (uint8_t)s_val[1]);
+                /* ---- 光低调完 = 应用。按快照分组落硬件: ----
+                 * 时间组(0~4)变了才 rtc_set —— 只改阈值时不重置走时的秒;
+                 * 阈值组(5~8)交给 cfg_apply_thresholds(内部值没变不写页) */
+                uint8_t i;
+                uint8_t time_changed = 0U;
 
-                dt = *t;
-                dt.year   = s_val[0];
-                dt.month  = (uint8_t)s_val[1];
-                dt.day    = (s_val[2] > mday) ? mday : (uint8_t)s_val[2];
-                dt.hour   = (uint8_t)s_val[3];
-                dt.minute = (uint8_t)s_val[4];
-                dt.second = 0U;
-                rtc_set(&dt);
-                rtc_service();       /* rtc_set 挂起了强制刷新, 立即取回新值上屏 */
+                for (i = 0U; i <= 4U; i++)
+                {
+                    if (s_val[i] != s_orig[i])
+                    {
+                        time_changed = 1U;
+                        break;
+                    }
+                }
+                if (time_changed != 0U)
+                {
+                    rtc_dt_t dt;
+                    const rtc_dt_t *t = rtc_get();
+                    uint8_t mday = set_max_day(s_val[0], (uint8_t)s_val[1]);
+
+                    dt = *t;
+                    dt.year   = s_val[0];
+                    dt.month  = (uint8_t)s_val[1];
+                    dt.day    = (s_val[2] > mday) ? mday : (uint8_t)s_val[2];
+                    dt.hour   = (uint8_t)s_val[3];
+                    dt.minute = (uint8_t)s_val[4];
+                    dt.second = 0U;
+                    rtc_set(&dt);
+                    rtc_service();
+                }
+
+                cfg_apply_thresholds((int16_t)s_val[5], (int16_t)s_val[6],
+                                     s_val[7], s_val[8]);
                 s_editing = 0U;      /* 回浏览态 */
             }
         }
@@ -614,10 +694,10 @@ static void set_key(key_val_t key)
 /* ==================== 页表: 加一页 = 这里加一行, 框架零改动 ==================== */
 static const page_t s_pages[PAGE_NUM] =
 {
-    /* name       on_enter     on_tick      on_key     on_exit */
+    /* name       on_enter     on_tick      on_key     on_exit        */
     { "HOME",     home_enter,  home_tick,   home_key,  NULL },
     { "DATA",     data_enter,  data_tick,   data_key,  NULL },
-    { "SET",      set_enter,   status_tick, set_key,   NULL },
+    { "SET",      set_enter,   status_tick, set_key,   set_exit_hook },  /* on_exit: 兜底落盘 */
 };
 
 /* ==================== 框架核心 ==================== */

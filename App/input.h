@@ -25,7 +25,8 @@ typedef enum
     KEY_VAL_UP,      /* 上一项 */
     KEY_VAL_DOWN,    /* 下一项 */
     KEY_VAL_OK,      /* 确认/进入 */
-    KEY_VAL_BACK     /* 返回/退出 */
+    KEY_VAL_BACK,    /* 返回/退出 */
+    KEY_VAL_TURBO    /* 加速档开关(M2 承诺、M6 补课: 编辑态长按=切±1/±10) */
 } key_val_t;
 
 void      input_process(void);    /* 主循环喂: 收集所有来源的原始事件 → 键值入队 */

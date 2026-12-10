@@ -15,14 +15,16 @@
 /* ---- 映射表升级为二维: [物理键][短按/长按] → 键值 ----
  * M1 是一维(物理键→键值); M2 物理事件带上长短按属性 → 表多一个维度,
  * 但"翻译集中在一张表"的思想没变, 菜单对这一切毫无感知。
- * 想改手感(如 WKUP 短按也返回 / KEY1 长按跳10项)只改这张表。
- * KEY_VAL_NONE = 该组合无功能(input_push 前过滤)。 */
+ * 想改手感只改这张表。KEY_VAL_NONE = 该组合无功能(input_push 前过滤)。
+ * M6 补课: 长按不再统一 BACK —— KEY0~2 的长按改发 TURBO(加速档开关),
+ * 由"当前页面/状态"决定语义: 编辑态=切加速, 浏览态仍可退页(各页自判);
+ * WKUP 保留"任何时刻长按都返回"的产品惯例(带外逃生口)。 */
 static const key_val_t s_map[KEY_PHY_NUM][2U] =
 {
-    /*                     短按           长按       */
-    /* KEY0  */ { KEY_VAL_OK,      KEY_VAL_BACK },
-    /* KEY1  */ { KEY_VAL_DOWN,    KEY_VAL_BACK },
-    /* KEY2  */ { KEY_VAL_UP,      KEY_VAL_BACK },
+    /*                     短按           长按        */
+    /* KEY0  */ { KEY_VAL_OK,      KEY_VAL_TURBO },
+    /* KEY1  */ { KEY_VAL_DOWN,    KEY_VAL_TURBO },
+    /* KEY2  */ { KEY_VAL_UP,      KEY_VAL_TURBO },
     /* WKUP  */ { KEY_VAL_BACK,    KEY_VAL_BACK }
 };
 

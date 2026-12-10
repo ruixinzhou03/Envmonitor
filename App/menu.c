@@ -396,8 +396,8 @@ static void data_key(key_val_t key)
     {
         menu_goto(PAGE_SET);
     }
-    else if ((key == KEY_VAL_UP) || (key == KEY_VAL_BACK))
-    {
+    else if ((key == KEY_VAL_UP) || (key == KEY_VAL_BACK) || (key == KEY_VAL_TURBO))
+    {                                  /* TURBO 在非编辑页语义=返回(行为不退化) */
         menu_goto(PAGE_HOME);
     }
 }
@@ -410,6 +410,7 @@ static uint8_t  s_set_field = 0U;               /* 0=年..4=分 5=温高..8=光�
 static uint16_t s_val[SET_FIELD_NUM];           /* 暂存值(进编辑时载入) */
 static uint16_t s_orig[SET_FIELD_NUM];          /* 进编辑时的快照(应用时判改了哪组) */
 static uint8_t  s_editing = 0U;                 /* 1=正在编辑, 0=浏览态 */
+static uint8_t  s_turbo  = 0U;                  /* M6补课: 加速档 0=±1 1=±10 */
 
 /* 字段范围表: UP/DOWN 在 [min,max] 内环形加减, 到头回卷 */
 static const uint16_t s_fmin[SET_FIELD_NUM] =
@@ -560,6 +561,7 @@ static void set_enter(void)
 {
     draw_frame(PAGE_SET);
     lcd_show_string(16U, 60U, lcddev.width, 16U, 16U, "Time & Alarm thresholds", BLACK);
+    s_turbo = 0U;                     /* 进页重置加速档(状态不跨页携带) */
 
     /* 分隔符(静态画一次, 位置在盒子间隙, 盒子重画不会碰到它们) */
     lcd_show_string(152U, 100U, 8U, 16U, 16U, "-", BLACK);
@@ -570,9 +572,25 @@ static void set_enter(void)
     set_draw_fields();
 
     lcd_show_string(16U, 260U, lcddev.width, 16U, 16U, "OK: edit 9 fields -> apply", BLACK);
-    lcd_show_string(16U, 280U, lcddev.width, 16U, 16U, "UP:+1 DOWN:-1  hold any: exit", BLACK);
+    lcd_show_string(16U, 280U, lcddev.width, 16U, 16U, "edit: hold KEY= turbo x10", BLACK);
     status_draw_label();
     status_tick();
+}
+
+/* 编辑态加速档标签(右上角小字): TURBO 开时显示, 关时擦掉 —— 固定框纪律 */
+static void set_draw_turbo(void)
+{
+    if (s_turbo != 0U)
+    {
+        g_back_color = WHITE;
+        lcd_show_string((uint16_t)(lcddev.width - 72U), 60U, 72U, 16U, 16U,
+                       "TURBO", RED);
+    }
+    else
+    {
+        lcd_fill((uint16_t)(lcddev.width - 72U), 60U,
+                 (uint16_t)(lcddev.width - 4U), 76U, WHITE);
+    }
 }
 
 /* SET 页退出钩子(页表 on_exit —— M1 留的口子第一次派上用场):
@@ -584,10 +602,25 @@ static void set_exit_hook(void)
 
 static void set_key(key_val_t key)
 {
-    if (key == KEY_VAL_BACK)          /* 长按返回(浏览/编辑态通吃) */
+    if (key == KEY_VAL_BACK)          /* WKUP: 任何状态都返回(逃生口惯例) */
     {
         s_editing = 0U;
+        s_turbo  = 0U;
         menu_goto(PAGE_HOME);
+        return;
+    }
+
+    if (key == KEY_VAL_TURBO)         /* KEY0~2 长按: 语义随状态走 */
+    {
+        if (s_editing != 0U)
+        {
+            s_turbo = (uint8_t)(s_turbo ^ 1U);   /* 编辑态: 切加速档 ±1/±10 */
+            set_draw_turbo();
+        }
+        else
+        {
+            menu_goto(PAGE_HOME);      /* 浏览态: 当返回用(与原行为一致) */
+        }
         return;
     }
 
@@ -632,14 +665,29 @@ static void set_key(key_val_t key)
             uint16_t v  = s_val[s_set_field];
             uint16_t lo = s_fmin[s_set_field];
             uint16_t hi = s_fmax[s_set_field];
+            uint16_t step = (s_turbo != 0U) ? 10U : 1U;   /* M6补课: 加速档 */
 
             if (key == KEY_VAL_UP)
-            {
-                v = (v == hi) ? lo : (uint16_t)(v + 1U);   /* 环形 +1 */
+            {                       /* 环形 +step: 到顶回卷(大步进时先绕一圈) */
+                if (v > (uint16_t)(hi - step))
+                {
+                    v = lo;         /* 快到顶(不足一步) → 回卷到底 */
+                }
+                else
+                {
+                    v = (uint16_t)(v + step);
+                }
             }
             else
             {
-                v = (v == lo) ? hi : (uint16_t)(v - 1U);   /* 环形 -1 */
+                if (v < (uint16_t)(lo + step))
+                {
+                    v = hi;         /* 不足一步 → 回卷到顶 */
+                }
+                else
+                {
+                    v = (uint16_t)(v - step);
+                }
             }
             s_val[s_set_field] = v;
         }

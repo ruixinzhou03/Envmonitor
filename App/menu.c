@@ -23,7 +23,9 @@
 #include "rtc_time.h"
 #include "sensor.h"
 #include "dht11.h"
+#include "lsens.h"
 #include <string.h>
+#include <stdio.h>      /* snprintf(DATA 页数字区用) */
 
 /* ==================== 页面类型: 菜单框架的核心抽象 ==================== */
 typedef struct
@@ -224,10 +226,69 @@ static void home_th_tick(void)
     }
 }
 
+/* ---------- 主页光照行(双路: 模拟量+数字亮暗, 同一变化检测纪律) ---------- */
+static char s_li_old[16] = "";
+
+static void home_light_tick(void)
+{
+    const env_data_t *e = sensor_get();
+    char buf[16];
+    uint8_t i = 0U;
+    uint16_t v;
+
+    if ((e->valid & ENV_VALID_LIGHT) != 0U)
+    {
+        v = e->light_raw;
+        buf[i++] = (char)('0' + (v / 1000U) % 10U);   /* 4 位等宽 0~4095 */
+        buf[i++] = (char)('0' + (v / 100U) % 10U);
+        buf[i++] = (char)('0' + (v / 10U) % 10U);
+        buf[i++] = (char)('0' + v % 10U);
+        buf[i++] = ' ';
+        /* 数字路语义(2026-12-10 真板实测定案): 手电照=1, 不照=0 →
+         * 亮=高电平, 暗=低电平。曾列 H/L 待实测判定 —— 实测前猜的两个
+         * 方向都错(真实方向最直觉), 这就是"实测说了算"的现场教训 */
+        if (e->light_dig != 0U)
+        {
+            buf[i++] = 'B';
+            buf[i++] = 'R';
+            buf[i++] = 'T';
+        }
+        else
+        {
+            buf[i++] = 'D';
+            buf[i++] = 'A';
+            buf[i++] = 'R';
+            buf[i++] = 'K';
+        }
+        buf[i++] = ' ';
+        if (lsens_adc_is_sim() != 0U)
+        {
+            buf[i++] = 'S';
+            buf[i++] = 'I';
+            buf[i++] = 'M';
+        }
+    }
+    else
+    {
+        buf[i++] = '-';
+        buf[i++] = '-';
+    }
+    buf[i] = '\0';
+
+    if (strcmp(buf, s_li_old) != 0)
+    {
+        strcpy(s_li_old, buf);
+        lcd_fill(96U, 160U, 216U, 176U, WHITE);   /* 固定框擦除 */
+        g_back_color = WHITE;
+        lcd_show_string(96U, 160U, 120U, 16U, 16U, buf, BLACK);
+    }
+}
+
 /* 主页的 on_tick: 各"变化的区域"自己刷自己 */
 static void home_tick(void)
 {
     home_th_tick();
+    home_light_tick();
     home_time_tick();
     home_date_tick();
     status_tick();
@@ -239,12 +300,13 @@ static void home_enter(void)
     s_date_old[0] = '\0';
     s_th_old[0][0] = '\0';
     s_th_old[1][0] = '\0';
+    s_li_old[0] = '\0';
     draw_frame(PAGE_HOME);
-    lcd_show_string(16U, 60U,  lcddev.width, 16U, 16U, "EnvMonitor  M1 skeleton", BLACK);
+    lcd_show_string(16U, 60U,  lcddev.width, 16U, 16U, "EnvMonitor  M4+M5", BLACK);
     lcd_show_string(16U, 100U, 80U, 16U, 16U, "Temp :", BLACK);
     lcd_show_string(16U, 130U, 80U, 16U, 16U, "Humi :", BLACK);
     lcd_show_string(16U, 160U, 80U, 16U, 16U, "Light:", BLACK);
-    lcd_show_string(96U, 160U, 120U, 16U, 16U, "--      (fill M5)", BLACK);
+    lcd_show_string(96U, 160U, 120U, 16U, 16U, "--", BLACK);
     lcd_show_string(16U, 190U, 80U, 16U, 16U, "Time :", BLACK);
     lcd_show_string(96U, 190U, 120U, 16U, 16U, "waiting RTC...", BLACK);
     lcd_show_string(16U, 210U, 80U, 16U, 16U, "Date :", BLACK);
@@ -268,15 +330,62 @@ static void home_key(key_val_t key)
     /* OK/BACK 在主页无动作(已是根页) */
 }
 
-/* ==================== ② 数据页(历史/曲线, 占位) ==================== */
+/* ==================== ② 数据页(全量数据快照) ==================== */
+/* 显示 env_data 全量 + 采集新鲜度(数字行), 与主页区别:
+ * 主页=常用摘要, 数据页=完整快照(含原始量与有效位) */
+
+/* 变化检测缓存: 定义必须在使用它的 data_enter 之前(C 编译器从上往下读,
+   用在定义前 = "identifier undefined" —— 2026-12-10 编译踩坑) */
+static char s_data_old[5][24] = { "", "", "", "", "" };
+
 static void data_enter(void)
 {
+    memset(s_data_old, 0, sizeof(s_data_old));   /* 强制下一拍全量重画 */
     draw_frame(PAGE_DATA);
-    lcd_show_string(16U, 60U,  lcddev.width, 16U, 16U, "Data page (placeholder)", BLACK);
-    lcd_show_string(16U, 100U, lcddev.width, 16U, 16U, "light curve : M5+", BLACK);
-    lcd_show_string(16U, 130U, lcddev.width, 16U, 16U, "history log  : SD (adv.10)", BLACK);
-    lcd_show_string(16U, 160U, lcddev.width, 16U, 16U, "OK unused on this page", BLACK);
+    lcd_show_string(16U, 60U, lcddev.width, 16U, 16U, "Full data snapshot", BLACK);
+    lcd_show_string(16U, 90U,  64U, 16U, 16U, "raw T :", BLACK);
+    lcd_show_string(16U, 110U, 64U, 16U, 16U, "raw H :", BLACK);
+    lcd_show_string(16U, 130U, 64U, 16U, 16U, "light :", BLACK);
+    lcd_show_string(16U, 150U, 64U, 16U, 16U, "PF8   :", BLACK);
+    lcd_show_string(16U, 170U, 64U, 16U, 16U, "valid :", BLACK);
     status_draw_label();
+    status_tick();
+}
+
+/* 数据页 tick: 变化检测 + 固定框擦除(数字宽度变化不残影), 只刷动态数字区 */
+static void data_row(uint8_t row, uint16_t y, uint16_t w, const char *txt)
+{
+    if (strcmp(txt, s_data_old[row]) != 0)
+    {
+        strcpy(s_data_old[row], txt);
+        lcd_fill(96U, y, (uint16_t)(96U + w), (uint16_t)(y + 16U), WHITE);
+        g_back_color = WHITE;
+        lcd_show_string(96U, y, w, 16U, 16U, (char *)txt, BLACK);
+    }
+}
+
+static void data_tick(void)
+{
+    const env_data_t *e = sensor_get();
+    const rtc_dt_t   *t = rtc_get();
+    char buf[24];
+
+    (void)snprintf(buf, sizeof(buf), "%5d", (int)e->temp_x10);
+    data_row(0U, 90U, 80U, buf);
+
+    (void)snprintf(buf, sizeof(buf), "%5u", (unsigned)e->humi_x10);
+    data_row(1U, 110U, 80U, buf);
+
+    (void)snprintf(buf, sizeof(buf), "%5u", (unsigned)e->light_raw);
+    data_row(2U, 130U, 80U, buf);
+
+    (void)snprintf(buf, sizeof(buf), "%5u", (unsigned)e->light_dig);
+    data_row(3U, 150U, 80U, buf);
+
+    (void)snprintf(buf, sizeof(buf), "0x%02X %02u:%02u",
+                   (unsigned)e->valid, (unsigned)t->hour, (unsigned)t->minute);
+    data_row(4U, 170U, 160U, buf);
+
     status_tick();
 }
 
@@ -507,7 +616,7 @@ static const page_t s_pages[PAGE_NUM] =
 {
     /* name       on_enter     on_tick      on_key     on_exit */
     { "HOME",     home_enter,  home_tick,   home_key,  NULL },
-    { "DATA",     data_enter,  status_tick, data_key,  NULL },
+    { "DATA",     data_enter,  data_tick,   data_key,  NULL },
     { "SET",      set_enter,   status_tick, set_key,   NULL },
 };
 

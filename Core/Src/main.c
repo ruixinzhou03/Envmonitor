@@ -19,6 +19,7 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include "adc.h"
 #include "rtc.h"
 #include "usart.h"
 #include "gpio.h"
@@ -104,6 +105,7 @@ int main(void)
   MX_USART1_UART_Init();
   MX_FSMC_Init();
   MX_RTC_Init();
+  MX_ADC1_Init();
   /* USER CODE BEGIN 2 */
   printf("\r\n\r\n[EnvMonitor] build %s %s\r\n", __DATE__, __TIME__);
   printf("[EnvMonitor] sysclk = %lu MHz, enter main loop\r\n",
@@ -164,7 +166,7 @@ void SystemClock_Config(void)
   RCC_OscInitStruct.HSIState = RCC_HSI_ON;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
-  RCC_OscInitStruct.PLL.PLLMUL = RCC_PLL_MUL9;
+  RCC_OscInitStruct.PLL.PLLMUL = RCC_PLL_MUL2;
   if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
   {
     Error_Handler();
@@ -179,12 +181,19 @@ void SystemClock_Config(void)
   RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV2;
   RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV1;
 
-  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_2) != HAL_OK)
+  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_0) != HAL_OK)
   {
     Error_Handler();
   }
-  PeriphClkInit.PeriphClockSelection = RCC_PERIPHCLK_RTC;
+  PeriphClkInit.PeriphClockSelection = RCC_PERIPHCLK_RTC|RCC_PERIPHCLK_ADC;
   PeriphClkInit.RTCClockSelection = RCC_RTCCLKSOURCE_LSE;
+  /* ★ F1 ADC 时钟硬上限 14MHz(RM0008)。CubeMX 6.3 对 F1 有 bug: ADC prescaler
+     不在界面暴露且 .ioc 缓存值(8M)与生成代码矛盾, 实际生成 DIV2=36MHz 违规
+     —— ADC 在 36MHz 下行为不可预期(读数漂移/损坏风险)。
+     PCLK2=72MHz → DIV6 = 12MHz, 唯一合规且≤14MHz 的选择(DIV4=18 仍超)。
+     注意: 这行在生成区, CubeMX 再生成会冲掉 —— 若再生成后 ADC 读数异常,
+     第一件事就是回来看这里(2026-12-09 真板踩坑记录)。 */
+  PeriphClkInit.AdcClockSelection = RCC_ADCPCLK2_DIV6;
   if (HAL_RCCEx_PeriphCLKConfig(&PeriphClkInit) != HAL_OK)
   {
     Error_Handler();

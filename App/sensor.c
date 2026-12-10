@@ -12,16 +12,21 @@
   */
 #include "sensor.h"
 #include "dht11.h"
+#include "lsens.h"
 
 static env_data_t s_env;                    /* 数据中枢本体(模块私有) */
 static uint32_t   s_th_last = 0U;          /* 温湿度上次尝试读取时刻 */
+static uint32_t   s_li_last = 0U;          /* 光照上次尝试读取时刻 */
 
 #define TH_PERIOD_MS   2000U                /* DHT11 采集周期 */
 #define TH_STALE_MS    6000U                /* 超过 6s 无新数据 = 陈旧, 摘 valid */
+#define LI_PERIOD_MS   200U                 /* 光照采集周期(数字路快, 无时序约束) */
+#define LI_STALE_MS    2000U                /* 2s 无更新 = 陈旧 */
 
 void sensor_init(void)
 {
     dht11_init();
+    lsens_init();
     /* s_env 是静态变量, 上电天然零初始化(全 0 + valid=0), 无需手工清 */
 }
 
@@ -44,11 +49,30 @@ void sensor_service(void)
         }
     }
 
+    /* ---- 光照: 200ms 节拍(双路一起读, 一个驱动调用) ---- */
+    if ((now - s_li_last) >= LI_PERIOD_MS)
+    {
+        uint16_t adc;
+        uint8_t  dig;
+        s_li_last = now;
+        lsens_read(&adc, &dig);
+        s_env.light_raw = adc;
+        s_env.light_dig = dig;
+        s_env.tick_ms   = now;
+        s_env.valid     |= ENV_VALID_LIGHT;
+    }
+
     /* ---- 陈旧检测: 好数据也会过期 ---- */
     if (((s_env.valid & ENV_VALID_TH) != 0U)
         && ((now - s_env.tick_ms) > TH_STALE_MS))
     {
         s_env.valid &= (uint8_t)~ENV_VALID_TH;
+    }
+    /* 光照为高频更新, 陈旧阈值也用 tick_ms 口径(2s) */
+    if (((s_env.valid & ENV_VALID_LIGHT) != 0U)
+        && ((now - s_env.tick_ms) > LI_STALE_MS))
+    {
+        s_env.valid &= (uint8_t)~ENV_VALID_LIGHT;
     }
 }
 

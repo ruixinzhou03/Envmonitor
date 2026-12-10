@@ -433,9 +433,10 @@ static uint8_t set_max_day(uint16_t y, uint8_t m)
 
 /* 反视频盒子: 先填底色块, 再让字模"空点"画同色背景(黑底白字高亮);
  * 只把字画白不填黑底 = 白底白字隐形(2026-12-08 踩坑)。
- * 通用版: 位置/宽度可变(年4位宽盒, 其余2位窄盒) */
+ * M6.2: 盒子下方带小标签 cap —— 没标签的设置界面只有设计者看得懂
+ * (用户实测反馈: 只有数字分辨不了), 可读性优先于省像素 */
 static void set_draw_box(uint16_t x, uint16_t y, uint16_t w,
-                         const char *txt, uint8_t active)
+                         const char *txt, uint8_t active, const char *cap)
 {
     if (active != 0U)
     {
@@ -450,6 +451,12 @@ static void set_draw_box(uint16_t x, uint16_t y, uint16_t w,
         g_back_color = WHITE;
         lcd_show_string((uint16_t)(x + 10U), (uint16_t)(y + 2U),
                         (uint16_t)(w - 10U), 16U, 16U, (char *)txt, BLACK);
+    }
+
+    if (cap != NULL)                      /* 盒下小标签(12号字): 语义自解释 */
+    {
+        g_back_color = WHITE;
+        lcd_show_string(x, (uint16_t)(y + 22U), w, 12U, 12U, (char *)cap, BLACK);
     }
 }
 
@@ -494,65 +501,67 @@ static void set_draw_fields(void)
     }
 
     /* 行标签 */
-    lcd_show_string(16U, 100U, 64U, 16U, 16U, "DATE", BLACK);
+    lcd_show_string(16U, 96U,  64U, 16U, 16U, "DATE", BLACK);
     lcd_show_string(16U, 140U, 64U, 16U, 16U, "TIME", BLACK);
-    lcd_show_string(16U, 180U, 64U, 16U, 16U, "THI", BLACK);
-    lcd_show_string(16U, 220U, 64U, 16U, 16U, "ALM", BLACK);
+    lcd_show_string(16U, 184U, 64U, 16U, 16U, "TEMP", BLACK);
+    lcd_show_string(16U, 228U, 64U, 16U, 16U, "HUMI", BLACK);
+    lcd_show_string(16U, 272U, 64U, 16U, 16U, "LIGHT", BLACK);
 
-    /* DATE 行(y=100): [2026] - [12] - [10] */
+    /* DATE 行(y=96): [2026] - [12] - [10] */
     buf[0] = (char)('0' + ((v[0] / 1000U) % 10U));
     buf[1] = (char)('0' + ((v[0] / 100U) % 10U));
     buf[2] = (char)('0' + ((v[0] / 10U) % 10U));
     buf[3] = (char)('0' + (v[0] % 10U));
     buf[4] = '\0';
-    set_draw_box(96U, 98U, 52U, buf,
-                 (uint8_t)((s_editing != 0U) && (s_set_field == 0U)));
+    set_draw_box(96U, 94U, 52U, buf,
+                 (uint8_t)((s_editing != 0U) && (s_set_field == 0U)), NULL);
 
     buf[0] = (char)('0' + (char)(v[1] / 10U));
     buf[1] = (char)('0' + (char)(v[1] % 10U));
     buf[2] = '\0';
-    set_draw_box(164U, 98U, 36U, buf,
-                 (uint8_t)((s_editing != 0U) && (s_set_field == 1U)));
+    set_draw_box(164U, 94U, 36U, buf,
+                 (uint8_t)((s_editing != 0U) && (s_set_field == 1U)), NULL);
 
     buf[0] = (char)('0' + (char)(v[2] / 10U));
     buf[1] = (char)('0' + (char)(v[2] % 10U));
     buf[2] = '\0';
-    set_draw_box(216U, 98U, 36U, buf,
-                 (uint8_t)((s_editing != 0U) && (s_set_field == 2U)));
+    set_draw_box(216U, 94U, 36U, buf,
+                 (uint8_t)((s_editing != 0U) && (s_set_field == 2U)), NULL);
 
     /* TIME 行(y=140): [HH] : [MM] */
     buf[0] = (char)('0' + (char)(v[3] / 10U));
     buf[1] = (char)('0' + (char)(v[3] % 10U));
     buf[2] = '\0';
     set_draw_box(96U, 138U, 36U, buf,
-                 (uint8_t)((s_editing != 0U) && (s_set_field == 3U)));
+                 (uint8_t)((s_editing != 0U) && (s_set_field == 3U)), NULL);
 
     buf[0] = (char)('0' + (char)(v[4] / 10U));
     buf[1] = (char)('0' + (char)(v[4] % 10U));
     buf[2] = '\0';
     set_draw_box(164U, 138U, 36U, buf,
-                 (uint8_t)((s_editing != 0U) && (s_set_field == 4U)));
+                 (uint8_t)((s_editing != 0U) && (s_set_field == 4U)), NULL);
 
-    /* THI 行(y=180): [28.0] [10.0]  温度高/低(×10 值直接画 "xx.x") */
+    /* TEMP 行(y=184): 高/低阈值(报警上下界) */
     set_fmt_x10(buf, v[5]);
-    set_draw_box(96U, 178U, 52U, buf,
-                 (uint8_t)((s_editing != 0U) && (s_set_field == 5U)));
+    set_draw_box(96U, 182U, 52U, buf,
+                 (uint8_t)((s_editing != 0U) && (s_set_field == 5U)), "MAX C");
     set_fmt_x10(buf, v[6]);
-    set_draw_box(164U, 178U, 52U, buf,
-                 (uint8_t)((s_editing != 0U) && (s_set_field == 6U)));
+    set_draw_box(164U, 182U, 52U, buf,
+                 (uint8_t)((s_editing != 0U) && (s_set_field == 6U)), "MIN C");
 
-    /* ALM 行(y=220): [80.0] [0800]  湿度高 / 光低(ADC 原始值) */
+    /* HUMI 行(y=228): 湿度上限(过潮报警) */
     set_fmt_x10(buf, v[7]);
-    set_draw_box(96U, 218U, 52U, buf,
-                 (uint8_t)((s_editing != 0U) && (s_set_field == 7U)));
+    set_draw_box(96U, 226U, 52U, buf,
+                 (uint8_t)((s_editing != 0U) && (s_set_field == 7U)), "MAX %");
 
+    /* LIGHT 行(y=272): 光照下限(过暗报警, ADC 原始值 0~4095) */
     buf[0] = (char)('0' + (char)((v[8] / 1000U) % 10U));
     buf[1] = (char)('0' + (char)((v[8] / 100U) % 10U));
     buf[2] = (char)('0' + (char)((v[8] / 10U) % 10U));
     buf[3] = (char)('0' + (char)(v[8] % 10U));
     buf[4] = '\0';
-    set_draw_box(164U, 218U, 52U, buf,
-                 (uint8_t)((s_editing != 0U) && (s_set_field == 8U)));
+    set_draw_box(96U, 270U, 52U, buf,
+                 (uint8_t)((s_editing != 0U) && (s_set_field == 8U)), "MIN lx");
 
     g_back_color = WHITE;                 /* 恢复主体区默认背景 */
 }
@@ -564,15 +573,15 @@ static void set_enter(void)
     s_turbo = 0U;                     /* 进页重置加速档(状态不跨页携带) */
 
     /* 分隔符(静态画一次, 位置在盒子间隙, 盒子重画不会碰到它们) */
-    lcd_show_string(152U, 100U, 8U, 16U, 16U, "-", BLACK);
-    lcd_show_string(204U, 100U, 8U, 16U, 16U, "-", BLACK);
+    lcd_show_string(152U, 96U, 8U, 16U, 16U, "-", BLACK);
+    lcd_show_string(204U, 96U, 8U, 16U, 16U, "-", BLACK);
     lcd_show_string(136U, 140U, 8U, 16U, 16U, ":", BLACK);
 
     s_editing = 0U;                    /* 进页先浏览态, 显示当前时间+配置 */
     set_draw_fields();
 
-    lcd_show_string(16U, 260U, lcddev.width, 16U, 16U, "OK: edit 9 fields -> apply", BLACK);
-    lcd_show_string(16U, 280U, lcddev.width, 16U, 16U, "edit: hold KEY= turbo x10", BLACK);
+    lcd_show_string(16U, 320U, lcddev.width, 16U, 16U, "OK: edit 9 fields -> apply", BLACK);
+    lcd_show_string(16U, 340U, lcddev.width, 16U, 16U, "edit: hold KEY= turbo x10", BLACK);
     status_draw_label();
     status_tick();
 }
